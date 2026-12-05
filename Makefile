@@ -3,6 +3,7 @@
 ENV ?= local
 TF_DIR := terraform/envs/$(ENV)
 ENVS := $(wildcard terraform/envs/*)
+MODULES := $(patsubst %/main.tf,%,$(wildcard terraform/modules/*/main.tf))
 
 .PHONY: help fmt validate lint plan apply destroy app-run app-test helm-lint
 
@@ -15,15 +16,15 @@ fmt:
 
 # Init without a backend so this works offline and with no cloud credentials.
 validate:
-	@set -e; for d in $(ENVS); do \
+	@set -e; for d in $(MODULES) $(ENVS); do \
 		echo "==> validate $$d"; \
 		terraform -chdir=$$d init -backend=false -input=false >/dev/null; \
 		terraform -chdir=$$d validate; \
 	done
 
 lint:
-	tflint --init
-	tflint --recursive --chdir=terraform/
+	tflint --init --config=$(CURDIR)/.tflint.hcl
+	tflint --recursive --config=$(CURDIR)/.tflint.hcl
 	checkov -d terraform/ --quiet --framework terraform
 
 plan:
