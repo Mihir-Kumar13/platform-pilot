@@ -1,0 +1,15 @@
+# Copy to terraform.tfvars (gitignored) and fill in.
+project_id = "<your-project-id>"
+region     = "us-central1" # usually the cheapest region
+zone       = "us-central1-a"
+owner      = "<your-name>"
+
+# Your public IP, so only you can run kubectl. Get it: curl -s ifconfig.me
+master_authorized_networks = {
+  laptop = "<your-ip>/32"
+}
+
+llm_provider = "openai" # or "anthropic"
+
+# Optional: enable keyless GitHub Actions deploys
+# github_repository = "<owner>/<repo>"

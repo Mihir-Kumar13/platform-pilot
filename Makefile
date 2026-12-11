@@ -5,11 +5,15 @@ TF_DIR := terraform/envs/$(ENV)
 ENVS := $(wildcard terraform/envs/*)
 MODULES := $(patsubst %/main.tf,%,$(wildcard terraform/modules/*/main.tf))
 
-.PHONY: help fmt validate lint plan apply destroy app-run app-test helm-lint
+# Use backend.hcl (remote state in GCS) when the env has one.
+BACKEND := $(if $(wildcard $(TF_DIR)/backend.hcl),-backend-config=backend.hcl,)
+
+.PHONY: help fmt validate lint plan apply destroy state-bucket app-run app-test helm-lint
 
 help:
-	@echo "Targets: fmt validate lint plan apply destroy app-run app-test helm-lint"
+	@echo "Targets: fmt validate lint plan apply destroy state-bucket app-run app-test helm-lint"
 	@echo "Use ENV=local (default) or ENV=gcp-dev"
+	@echo "First time on GCP: make state-bucket PROJECT=<id> REGION=us-central1"
 
 fmt:
 	terraform fmt -recursive terraform/
@@ -28,20 +32,24 @@ lint:
 	checkov -d terraform/ --quiet --framework terraform
 
 plan:
-	terraform -chdir=$(TF_DIR) init -input=false
+	terraform -chdir=$(TF_DIR) init -input=false $(BACKEND)
 	terraform -chdir=$(TF_DIR) plan -out=tfplan
 
-# gcp-dev is never applied: there is no GCP billing account (see CLAUDE.md).
-apply: guard-gcp
+# Apply only the saved plan you already read. Both targets ask for "yes".
+apply:
 	@read -p "Apply $(ENV)? Type 'yes' to continue: " ok && [ "$$ok" = "yes" ]
 	terraform -chdir=$(TF_DIR) apply tfplan
 
-destroy: guard-gcp
+destroy:
 	@read -p "DESTROY $(ENV)? Type 'yes' to continue: " ok && [ "$$ok" = "yes" ]
 	terraform -chdir=$(TF_DIR) destroy
 
-guard-gcp:
-	@if [ "$(ENV)" = "gcp-dev" ]; then echo "gcp-dev is validate-only. Refusing."; exit 1; fi
+# One-time: versioned GCS bucket for Terraform state. Usage: make state-bucket PROJECT=<id> REGION=us-central1
+state-bucket:
+	@test -n "$(PROJECT)" && test -n "$(REGION)" || { echo "Set PROJECT and REGION"; exit 1; }
+	gcloud storage buckets create gs://$(PROJECT)-tfstate --project=$(PROJECT) --location=$(REGION) \
+		--uniform-bucket-level-access --public-access-prevention
+	gcloud storage buckets update gs://$(PROJECT)-tfstate --versioning
 
 app-run:
 	cd app && uvicorn main:app --reload --port 8080

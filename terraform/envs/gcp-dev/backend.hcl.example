@@ -1,0 +1,3 @@
+# Copy to backend.hcl (gitignored) and set your bucket. Create it with: make state-bucket
+bucket = "<your-project-id>-tfstate"
+prefix = "platform-pilot/gcp-dev"

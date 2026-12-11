@@ -8,6 +8,7 @@ plan.json
 crash.log
 *.tfvars
 *.tfvars.json
+backend.hcl
 # Lock files are committed for envs (root modules) only, not reusable modules.
 terraform/modules/**/.terraform.lock.hcl
 !*.tfvars.example

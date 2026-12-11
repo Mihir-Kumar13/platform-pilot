@@ -10,7 +10,7 @@ One-day project that maps directly to a GKE / Terraform / GCP platform role.
                           ▼
                 ┌──────────────────────┐
                 │   GitHub Actions     │
-                │ fmt · validate ·     │      Claude API
+                │ fmt · validate ·     │      LLM API
                 │ tflint · checkov ·   │◄────(plan risk summary)
                 │ plan · AI review     │
                 └─────────┬────────────┘
@@ -49,7 +49,7 @@ One-day project that maps directly to a GKE / Terraform / GCP platform role.
 
 ## Data flow
 1. PR opened → Actions authenticates to GCP with WIF → runs checks and `terraform plan`.
-2. `plan_reviewer.py` flags risky changes by rules, then asks Claude for a short summary → posted as PR comment.
+2. `plan_reviewer.py` flags risky changes by rules, then asks the LLM (OpenAI or Anthropic) for a short summary → posted as PR comment.
 3. Merge → approver clicks approve → `terraform apply` on the saved plan.
 4. App change → image built and pushed → Helm deploys with `--atomic`.
 5. In cluster, the pod reads the API key from Secret Manager through Workload Identity, then answers `/ask` using runbook text as context.
@@ -61,8 +61,8 @@ Zonal cluster, one small spot node pool, no load balancer (use `kubectl port-for
 - Built a reusable Terraform module set (network, private GKE, IAM, Artifact Registry) provisioning a hardened GKE cluster on GCP with Workload Identity, shielded nodes, release channel, and maintenance windows.
 - Implemented keyless CI/CD with GitHub Actions and Workload Identity Federation: PR pipeline (fmt, validate, tflint, checkov, plan) and approval-gated apply, with Helm deploys using atomic rollbacks.
 - Created a self-service `team-namespace` Terraform module that onboards a team with namespace, resource quota, RBAC, and NetworkPolicy from a single module block.
-- Developed an AI plan-review step (Python + Claude API) that flags destructive and IAM changes in `terraform plan` output and posts a risk summary on pull requests.
-- Deployed a Claude-powered runbook assistant on GKE via a Helm chart, secrets from Secret Manager, and wrote upgrade and troubleshooting runbooks.
+- Developed an AI plan-review step (Python + OpenAI/Anthropic API) that flags destructive and IAM changes in `terraform plan` output and posts a risk summary on pull requests.
+- Deployed an LLM-powered runbook assistant on GKE via a Helm chart, secrets from Secret Manager, and wrote upgrade and troubleshooting runbooks.
 
 ## Interview talking points
 - **Why private cluster + WI?** No exposed nodes, no key files; pods get only the GCP permissions they need.

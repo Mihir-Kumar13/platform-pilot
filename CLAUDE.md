@@ -2,25 +2,30 @@
 
 ## What this project is
 A small, production-style **GKE platform** built with Terraform on GCP, with two thin AI layers:
-1. **Runbook Assistant**: a FastAPI service on GKE that answers ops questions from our own runbooks using the Claude API.
+1. **Runbook Assistant**: a FastAPI service on GKE that answers ops questions from our own runbooks using an LLM API (OpenAI or Anthropic, set by `LLM_PROVIDER`).
 2. **AI Plan Reviewer**: a CI step that reads `terraform plan` JSON and posts a risk summary on the PR.
 
 The goal is to show real platform-engineering skills (GKE, Terraform modules, IAM, networking, CI/CD, Helm, self-service). The AI parts are small on purpose. **Do not over-build the AI side.**
 
-## No-billing mode (IMPORTANT, read first)
-The owner has **no GCP account or billing**. So this project runs in two modes:
-- **`envs/local` (real, applied):** Terraform creates a **kind** cluster (Docker) and deploys everything on it with the `kubernetes` and `helm` providers. Free, runs on a laptop and in GitHub Actions.
-- **`envs/gcp-dev` (written, validated, NOT applied):** the GKE, network, IAM and Artifact Registry modules. Checked offline with `terraform validate`, `tflint` and `checkov`. Never run `apply` here.
+## Run modes (IMPORTANT, read first)
+The owner now has a GCP project with billing (`us-central1`). Two modes:
+- **`envs/local` (applied on kind):** Terraform creates a **kind** cluster (Docker) and deploys with the `kubernetes` and `helm` providers. Free. Used for daily dev and in GitHub Actions.
+- **`envs/gcp-dev` (applied on real GKE, short test runs):** network, IAM, private GKE, Artifact Registry, Secret Manager. Plan first, show the summary, apply only after the owner says yes. Tear down with `make destroy ENV=gcp-dev` right after testing (cost ~$0.50-1/day if left running).
 
-Rules for this mode:
-- Never claim in README or docs that anything was deployed on GKE. Say: "GKE modules validated and security-scanned; full stack applied on kind. Ready to apply on a GCP project."
-- Cloud-agnostic parts (`team-namespace` module, Helm chart, app, CI, plan reviewer) must work on kind. Do not put GCP-only calls in them.
-- On kind, the API key comes from a Kubernetes Secret (created from an env var, never committed). On GKE it would come from Secret Manager via Workload Identity; keep that code path in the GKE env, documented but unused.
-- Optional later: if the owner gets a GCP project (or a Google Cloud Skills Boost lab), apply `envs/gcp-dev` for real and update the README.
+Rules for these modes:
+- Only claim "deployed on GKE" in docs after the owner has really applied it (keep screenshots). Until then say: "GKE modules validated and security-scanned; full stack applied on kind."
+- Cloud-agnostic parts (`team-namespace` module, Helm chart, app, CI, plan reviewer) must work on kind. Do not put GCP-only calls in them; GKE-only settings go in a GKE values file.
+- API key: on kind it comes from a Kubernetes Secret (created from an env var, never committed). On GKE it comes from Secret Manager secret `llm-api-key` via Workload Identity. Terraform creates the empty secret only; the owner adds the value with `gcloud secrets versions add` so it never lands in state.
+
+## LLM provider (IMPORTANT)
+The owner **cannot use Anthropic keys**. The AI parts must support a switch:
+- `LLM_PROVIDER` = `openai` (default for this owner) or `anthropic`; `LLM_API_KEY` holds the key.
+- Keep one tiny client wrapper with two branches; no frameworks (no LangChain).
+- Terraform variable `llm_provider` in `envs/gcp-dev` records the choice (label on the secret, output for Helm).
 
 ## Target outcome (definition of done)
 - `terraform apply` in `envs/local` creates a kind cluster, the `platform` namespace, and deploys the app with Helm.
-- `terraform validate`, `tflint` and `checkov` pass on `envs/gcp-dev` (VPC, private GKE cluster, IAM, Artifact Registry) without credentials.
+- `terraform validate`, `tflint` and `checkov` pass on `envs/gcp-dev` (VPC, private GKE cluster, IAM, Artifact Registry) without credentials, and `envs/gcp-dev` applies cleanly on a real project.
 - A PR triggers: fmt, validate, tflint, checkov, plan, AI risk comment.
 - Merge to `main` triggers apply behind a manual approval (GitHub Environment).
 - App image is built, pushed, and deployed with `helm upgrade --install --atomic`.
@@ -29,8 +34,8 @@ Rules for this mode:
 - README has architecture diagram, cost note, and teardown steps.
 
 ## Tech stack
-Local: Docker, kind, Terraform >= 1.6 (providers: `tehcyx/kind`, `hashicorp/kubernetes`, `hashicorp/helm`), Helm 3, GitHub Actions (with `helm/kind-action` for a real cluster in CI), Python 3.12 + FastAPI, Anthropic API.
-GCP (written and validated only): GKE Standard (zonal, spot node pool), Workload Identity, Workload Identity Federation for CI, Secret Manager, Artifact Registry.
+Local: Docker, kind, Terraform >= 1.6 (providers: `tehcyx/kind`, `hashicorp/kubernetes`, `hashicorp/helm`), Helm 3, GitHub Actions (with `helm/kind-action` for a real cluster in CI), Python 3.12 + FastAPI, OpenAI API (Anthropic optional via `LLM_PROVIDER`).
+GCP (applied for short test runs): GKE Standard (zonal, spot node pool), Workload Identity, Workload Identity Federation for CI, Secret Manager, Artifact Registry.
 
 ## Repo layout
 ```
@@ -47,11 +52,11 @@ GCP (written and validated only): GKE Standard (zonal, spot node pool), Workload
 │   │   └── team-namespace/     # self-service: namespace, quota, RBAC, NetworkPolicy
 │   └── envs/
 │       ├── local/              # kind cluster + namespaces + helm release (APPLIED)
-│       └── gcp-dev/            # network + iam + gke + registry (VALIDATE ONLY)
+│       └── gcp-dev/            # network + iam + gke + registry + secret (APPLIED for tests)
 ├── helm/runbook-assistant/     # Chart.yaml, values.yaml, templates/
 ├── app/                        # FastAPI app, Dockerfile, requirements.txt, tests/
 ├── scripts/
-│   ├── plan_reviewer.py        # tf plan JSON -> risk summary (Claude, with rule-based fallback)
+│   ├── plan_reviewer.py        # tf plan JSON -> risk summary (LLM, with rule-based fallback)
 │   └── upgrade_check.sh        # lists GKE version, release channel, upgrade status
 ├── docs/runbooks/              # gke-upgrade.md, node-notready.md, pod-crashloop.md, ...
 └── .github/workflows/          # pr.yml, apply.yml, app-deploy.yml
@@ -85,7 +90,7 @@ GCP (written and validated only): GKE Standard (zonal, spot node pool), Workload
 
 **App**
 - Keep it ~100 lines. Retrieval = simple keyword/TF-IDF over markdown files. No vector DB.
-- Anthropic key comes from Secret Manager at startup. Return a clear error if the key is missing.
+- LLM key (`LLM_API_KEY`) comes from a K8s Secret on kind, or Secret Manager on GKE, at startup. Return a clear error if the key is missing.
 - Add `/healthz` and `/readyz`. Container runs as non-root. Set CPU/memory requests and limits in Helm.
 
 **Style**
@@ -98,8 +103,8 @@ Work phase by phase. After each phase, run its **check** and stop to report befo
 | # | Phase | Time | Check |
 |---|-------|------|-------|
 | 0 | Repo skeleton, Makefile, `.gitignore`, install kind/terraform/helm/tflint/checkov | 30 min | `make validate` passes on empty envs |
-| 1 | `network` + `iam` + `artifact-registry` modules (GCP, validate only) | 60 min | `validate`, `tflint`, `checkov` pass offline |
-| 2 | `gke` module + `envs/gcp-dev` (validate only) | 75 min | Same checks pass; README lists security defaults |
+| 1 | `network` + `iam` + `artifact-registry` modules (GCP) | 60 min | `validate`, `tflint`, `checkov` pass offline |
+| 2 | `gke` module + `envs/gcp-dev` | 75 min | Same checks pass; README lists security defaults; `make plan ENV=gcp-dev` shows the expected resources |
 | 3 | `envs/local`: kind cluster via Terraform | 30 min | `kubectl get nodes` works on the kind cluster |
 | 4 | `app/` FastAPI + Dockerfile + runbooks | 60 min | Local `curl /ask` answers from runbooks |
 | 5 | Helm chart + `team-namespace` module, applied on kind | 75 min | Pod Running; `/healthz` OK; new team namespace has quota and NetworkPolicy |
@@ -110,7 +115,7 @@ Work phase by phase. After each phase, run its **check** and stop to report befo
 ## plan_reviewer.py spec
 - Input: `terraform show -json tfplan > plan.json`.
 - Step 1 (no AI, deterministic): count create/update/delete/replace; flag **HIGH** for any delete/replace, IAM binding changes, firewall `0.0.0.0/0`, and node pool or cluster version changes.
-- Step 2 (AI): send only the *redacted* summary (resource type, address, action; no secret values) to Claude. Ask for: plain-English summary, risks, rollback hint. Max ~200 words.
+- Step 2 (AI): send only the *redacted* summary (resource type, address, action; no secret values) to the LLM (`LLM_PROVIDER`). Ask for: plain-English summary, risks, rollback hint. Max ~200 words.
 - Output: Markdown PR comment. If the API call fails, post the rule-based part only. CI must never fail because of the AI step.
 
 ## Pipelines spec
